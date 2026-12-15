@@ -346,15 +346,17 @@
   .info-body{font-size:11.5px; color:var(--muted); line-height:1.55; margin:0 0 10px;}
   .info-rows{background:var(--bg-mint); border-radius:14px; padding:10px 12px;}
   .info-rows .info-row{display:flex; gap:8px; font-size:11px; color:#5E7150; line-height:1.5; padding:3px 0;}
-  .info-acts{display:flex; gap:8px; margin-top:12px;}
+  .info-acts{display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;}
   .info-acts a, .info-acts button{
-    flex:1; border:none; border-radius:999px; padding:12px 0;
+    flex:1; border:none; border-radius:999px; padding:12px 6px;
     font-family:'Jua', sans-serif; font-size:12.5px;
     text-align:center; text-decoration:none; cursor:pointer;
   }
   .info-acts .go{background:var(--leaf); color:white;}
   .info-acts .pic{background:#FFF3D6; color:#B07E12;}
   .info-acts .story{background:#F3E8FF; color:#7A3FB5;}
+  .info-acts .video{background:#FFE7E7; color:#A51C25;}
+  .info-acts .video:disabled{background:#F0F0F0; color:#666; cursor:default;}
   .info-acts a, .info-acts button{white-space:nowrap;}
   .info-acts.many{gap:6px;}
   .info-acts.many a, .info-acts.many button{font-size:11.5px;}
@@ -1819,7 +1821,7 @@ setInterval(updateNolguroStatus, 60000);
   }
   setInterval(refreshOpenStatus, 60000);
 
-  // 삼대발견 장소면 설명을 보여줄 id (흥왕처럼 구로엔젤 핀을 같이 쓰는 경우도 포함)
+  // 삼대발견의 설명과 동영상은 공용 지도 핀에서도 같은 가게 데이터를 사용해요.
   function detailIdOf(id){
     if(!id) return null;
     if(DISCOVER_IDS.includes(id)) return id;
@@ -1850,6 +1852,13 @@ setInterval(updateNolguroStatus, 60000);
   function showPanel(pl){
     const el = document.getElementById('infoPanel');
     if(!el) return;
+    const detailId = detailIdOf(pl._id);
+    const videoUrl = detailId ? PLACES[detailId].videoUrl : '';
+    const video = !detailId ? '' :
+      /^https:\/\/(?:www\.youtube\.com|m\.youtube\.com|youtube\.com|youtu\.be)\//i.test(videoUrl || '')
+        ? '<a class="video" href="' + escapeHtml(videoUrl) + '" target="_blank" rel="noopener">▶ 동영상</a>'
+        : '<button class="video" type="button" disabled title="등록된 동영상이 없어요" aria-label="동영상 아직 준비 중">▶ 동영상</button>';
+    const actionCount = (pl.photos && pl.photos.length ? 1 : 0) + (detailId ? 2 : 0) + (pl.tel ? 1 : 0) + 1;
     const rows = (pl.rows || [])
       .map(r => '<div class="info-row"><span>' + r[0] + '</span><span>' + r[1] + '</span></div>').join('');
     el.innerHTML =
@@ -1860,15 +1869,13 @@ setInterval(updateNolguroStatus, 60000);
       '</div></div>' +
       (pl.body ? '<p class="info-body">' + pl.body + '</p>' : '') +
       (rows ? '<div class="info-rows">' + rows + '</div>' : '') +
-      (() => {
-        const n = (pl.photos && pl.photos.length ? 1 : 0) + (detailIdOf(pl._id) ? 1 : 0) + (pl.tel ? 1 : 0) + 1;
-        return '<div class="info-acts' + (n >= 4 ? ' many' : '') + '">';
-      })() +
+      '<div class="info-acts' + (actionCount >= 4 ? ' many' : '') + '">' +
         (pl.photos && pl.photos.length
           ? '<button class="pic" type="button" onclick="openPhoto(\'' + pl._id + '\')">📷 사진' +
             (pl.photos.length > 1 ? ' ' + pl.photos.length + '장' : '') + '</button>'
           : '') +
-        (detailIdOf(pl._id) ? '<button class="story" type="button" onclick="openDetail(\'' + detailIdOf(pl._id) + '\')">📖 설명</button>' : '') +
+        (detailId ? '<button class="story" type="button" onclick="openDetail(\'' + detailId + '\')">📖 설명</button>' : '') +
+        video +
         (pl.tel ? '<a class="call" href="tel:' + pl.tel.replace(/-/g,'') + '">☎️ 전화</a>' : '') +
         '<button class="go" type="button" onclick="findMyRoute(\'' + (pl._id || 'nolguro') + '\')">📍 길찾기</button>' +
       '</div>';

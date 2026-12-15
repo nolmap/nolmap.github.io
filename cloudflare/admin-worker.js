@@ -11,6 +11,7 @@
  *   POST /admin/save    한 장소의 소개글·사진 저장
  *        { id, body, detail?, photos: [ "images/xxx.jpg" | { data: "<base64 jpeg>" } , ... ] }
  *        detail(자세한 설명)은 보냈을 때만 바꿔요. 빈 문자열이면 지워요.
+ *        videoUrl(삼대발견 유튜브 링크)도 보냈을 때만 바꿔요. 빈 문자열이면 지워요.
  *        addr, tel, hours, rows(가게 정보)도 보냈을 때만 바꿔요.
  *        흥왕처럼 구로엔젤·삼대발견에 같이 있는 가게(pinOf)는 가게 정보를 짝에도 같이 저장해요.
  */
@@ -54,7 +55,7 @@ export default {
     try {
       if (url.pathname === '/admin/check' && request.method === 'POST') {
         const repo = await gh('');
-        return json({ ok: true, repo: REPO, canWrite: !!(repo.permissions && repo.permissions.push) });
+        return json({ ok: true, repo: REPO, canWrite: !!(repo.permissions && repo.permissions.push), supportsVideoUrl: true });
       }
 
       if (url.pathname === '/admin/data' && request.method === 'GET') {
@@ -89,6 +90,8 @@ async function savePlace(gh, input) {
   const { sha, data } = await readPlaces(gh);
   const place = data.places && data.places[id];
   if (!place) throw httpError(404, 'places.json에 ' + id + ' 장소가 없어요');
+  const hasVideoUrl = Object.prototype.hasOwnProperty.call(input, 'videoUrl');
+  const videoUrl = hasVideoUrl ? readVideoUrl(input.videoUrl, (data.discoverIds || []).includes(id)) : '';
 
   // 새 사진 이름: 장소 이름 글자·숫자만 + "-번호.jpg"
   const base = String(place.name).replace(/\(주\)|㈜/g, '').replace(/[^0-9A-Za-z가-힣]/g, '') || 'photo';
@@ -121,6 +124,7 @@ async function savePlace(gh, input) {
   const removed = (place.photos || []).filter(p => !finalPhotos.includes(p));
   place.body = body;
   if (hasDetail) { if (detail) place.detail = detail; else delete place.detail; }
+  if (hasVideoUrl) { if (videoUrl) place.videoUrl = videoUrl; else delete place.videoUrl; }
   if (info) {
     const twinId = place.pinOf || Object.keys(data.places).find(k => data.places[k].pinOf === id);
     for (const p of [place, twinId && data.places[twinId]].filter(Boolean)) applyInfo(p, info);
@@ -157,11 +161,33 @@ async function savePlace(gh, input) {
   return {
     ok: true,
     place: {
-      id, body: place.body, detail: place.detail || '', photos: place.photos || [],
+      id, body: place.body, detail: place.detail || '', videoUrl: place.videoUrl || '', photos: place.photos || [],
       addr: place.addr || '', tel: place.tel || '', hours: place.hours || {}, rows: place.rows || []
     },
     added, deleted, data
   };
+}
+
+function readVideoUrl(value, isDiscover){
+  if (!isDiscover) throw httpError(400, '삼대발견 가게에만 동영상 링크를 넣을 수 있어요');
+  const message = '유튜브 동영상 링크를 확인해 주세요 (youtu.be 또는 youtube.com)';
+  if (typeof value !== 'string' || value.length > 2048) throw httpError(400, message);
+  const link = value.trim();
+  if (!link) return '';
+  let url;
+  try { url = new URL(link); } catch { throw httpError(400, message); }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) throw httpError(400, message);
+
+  let videoId;
+  if (url.hostname === 'youtu.be') {
+    videoId = url.pathname.slice(1);
+  } else if (['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(url.hostname)) {
+    videoId = url.pathname === '/watch'
+      ? url.searchParams.get('v')
+      : url.pathname.match(/^\/(?:shorts|live)\/([^/]+)$/)?.[1];
+  }
+  if (!videoId || !/^[A-Za-z0-9_-]{11}$/.test(videoId)) throw httpError(400, message);
+  return url.href;
 }
 
 // ---------- 가게 정보 (주소·전화·운영시간·정보 줄) ----------

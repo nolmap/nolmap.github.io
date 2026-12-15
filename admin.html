@@ -212,6 +212,8 @@
           <label class="lbl" for="edDetail">자세한 설명 <small style="color:var(--muted);font-weight:normal;">· 삼대발견 "📖 설명" 버튼을 누르면 나와요. 빈 줄로 문단을 나눠요</small></label>
           <textarea id="edDetail" class="inp" rows="8" maxlength="3000"></textarea>
           <div class="count" id="edDetailCount"></div>
+          <label class="lbl" for="edVideo">유튜브 동영상 링크 <small style="color:var(--muted);font-weight:normal;">· 비우면 동영상 버튼이 비활성화돼요</small></label>
+          <input id="edVideo" class="inp" type="url" maxlength="2048" placeholder="https://youtu.be/…" autocomplete="off">
         </div>
 
         <div class="info-box">
@@ -612,6 +614,7 @@
   let adminPw = '';
   let EDIT = null;   // { id, body, photos:[{path}|{blob,url,isNew}], origBody, origPhotos }
   let remoteLoaded = false;
+  let supportsVideoUrl = false;
 
   async function adminApi(path, opts = {}){
     let res;
@@ -646,6 +649,7 @@
     try{
       const chk = await adminApi('/admin/check', { method:'POST' });
       if(!chk.canWrite) throw new Error('Worker의 GITHUB_TOKEN에 저장소 쓰기 권한이 없어요 (Contents: Read and write 필요)');
+      supportsVideoUrl = chk.supportsVideoUrl === true;
       try{ sessionStorage.setItem(PW_KEY, pw); }catch(_){}
       input.value = '';
       $('ghLogin').style.display = 'none';
@@ -665,6 +669,7 @@
     }
   }
   function ghLogout(){
+    if($('saveBtn').disabled) return;
     if(EDIT && isDirty() && !confirm('저장하지 않은 수정이 있어요. 나갈까요?')) return;
     adminPw = ''; EDIT = null;
     try{ sessionStorage.removeItem(PW_KEY); }catch(_){}
@@ -682,6 +687,7 @@
   }
 
   function selectPlace(id){
+    if($('saveBtn').disabled) return;
     if(EDIT && EDIT.id !== id && isDirty() && !confirm('저장하지 않은 수정이 있어요. 다른 장소로 넘어갈까요?')) return;
     const p = PLACES[id];
     if(!p) return;
@@ -691,6 +697,8 @@
       hasDetail,
       detail: p.detail || '',
       origDetail: p.detail || '',
+      videoUrl: p.videoUrl || '',
+      origVideoUrl: p.videoUrl || '',
       body: p.body || '',
       addr: p.addr || '',
       tel: p.tel || '',
@@ -707,6 +715,7 @@
     $('edBody').value = EDIT.body;
     $('edDetailWrap').style.display = hasDetail ? '' : 'none';
     $('edDetail').value = EDIT.detail;
+    $('edVideo').value = EDIT.videoUrl;
     $('edDetailCount').textContent = EDIT.detail.length + ' / 3000자';
     $('edAddr').value = EDIT.addr;
     $('edTel').value = EDIT.tel;
@@ -727,7 +736,7 @@
   function isDirty(){
     if(!EDIT) return false;
     const now = EDIT.photos.map(ph => ph.path || '#new');
-    return EDIT.body !== EDIT.origBody || EDIT.detail !== EDIT.origDetail ||
+    return EDIT.body !== EDIT.origBody || EDIT.detail !== EDIT.origDetail || EDIT.videoUrl !== EDIT.origVideoUrl ||
       infoKey(EDIT) !== EDIT.origInfo || now.join('|') !== EDIT.origPhotos.join('|');
   }
   function updateDirty(){ $('edDirty').textContent = isDirty() ? '● 저장 안 된 수정이 있어요' : ''; }
@@ -907,6 +916,7 @@
     if(!EDIT || !adminPw) return;
     EDIT.body = $('edBody').value.trim();
     EDIT.detail = $('edDetail').value.trim();
+    EDIT.videoUrl = $('edVideo').value.trim();
     EDIT.addr = $('edAddr').value.trim();
     EDIT.tel = $('edTel').value.trim();
     EDIT.rows = EDIT.rows.map(r => [String(r[0]).trim(), String(r[1]).trim()]).filter(r => r[1]);
@@ -915,6 +925,12 @@
     if(EDIT.tel && !/^[0-9+\-\s()]{6,20}$/.test(EDIT.tel)){ $('saveMsg').className = 'msg bad'; $('saveMsg').textContent = '전화번호는 숫자와 - 만 써 주세요.'; return; }
     if(!isDirty()){ toast('바뀐 내용이 없어요'); return; }
     const btn = $('saveBtn'), msg = $('saveMsg');
+    const videoChanged = EDIT.hasDetail && EDIT.videoUrl !== EDIT.origVideoUrl;
+    if(videoChanged && !supportsVideoUrl){
+      msg.className = 'msg bad';
+      msg.textContent = '관리자 서버를 업데이트한 뒤 동영상 링크를 저장할 수 있어요.';
+      return;
+    }
     btn.disabled = true;
     msg.className = 'msg';
     const newCount = EDIT.photos.filter(p => p.isNew).length;
@@ -927,6 +943,7 @@
       const hours = {}; NolHours.DAYS.forEach(d => { if(EDIT.hours[d]) hours[d] = EDIT.hours[d]; });
       const payload = { id: EDIT.id, body: EDIT.body, photos, addr: EDIT.addr, tel: EDIT.tel, hours, rows: EDIT.rows };
       if(EDIT.hasDetail) payload.detail = EDIT.detail;
+      if(videoChanged) payload.videoUrl = EDIT.videoUrl;
       const r = await adminApi('/admin/save', { method:'POST', body: payload });
       if(r.place.rows === undefined && infoKey(EDIT) !== EDIT.origInfo){
         throw new Error('Cloudflare Worker 코드가 예전 버전이라 가게 정보가 저장되지 않았어요. cloudflare/admin-worker.js를 다시 배포해 주세요.');
@@ -934,12 +951,20 @@
       if(EDIT.hasDetail && EDIT.detail !== EDIT.origDetail && r.place.detail === undefined){
         throw new Error('Cloudflare Worker 코드가 예전 버전이라 자세한 설명이 저장되지 않았어요. cloudflare/admin-worker.js를 다시 배포해 주세요.');
       }
+      if(videoChanged && r.place.videoUrl === undefined){
+        throw new Error('관리자 서버가 동영상 링크를 저장하지 못했어요.');
+      }
       applyData(r.data);
       EDIT.photos.forEach(ph => { if(ph.url) URL.revokeObjectURL(ph.url); });
       EDIT.photos = r.place.photos.map(path => ({ path }));
       EDIT.body = r.place.body;
       EDIT.origBody = r.place.body;
       if(EDIT.hasDetail){ EDIT.detail = r.place.detail || ''; EDIT.origDetail = EDIT.detail; $('edDetail').value = EDIT.detail; }
+      if(EDIT.hasDetail && r.place.videoUrl !== undefined){
+        EDIT.videoUrl = r.place.videoUrl;
+        EDIT.origVideoUrl = r.place.videoUrl;
+        $('edVideo').value = EDIT.videoUrl;
+      }
       EDIT.origPhotos = r.place.photos.slice();
       if(r.place.rows){
         EDIT.addr = r.place.addr || ''; EDIT.tel = r.place.tel || '';
@@ -964,6 +989,7 @@
   $('edBody') && $('edBody').addEventListener('input', () => { if(EDIT){ EDIT.body = $('edBody').value.trim(); updateDirty(); } });
   $('edAddr').addEventListener('input', () => { if(EDIT){ EDIT.addr = $('edAddr').value.trim(); updateDirty(); } });
   $('edTel').addEventListener('input', () => { if(EDIT){ EDIT.tel = $('edTel').value.trim(); updateDirty(); } });
+  $('edVideo').addEventListener('input', () => { if(EDIT){ EDIT.videoUrl = $('edVideo').value.trim(); updateDirty(); } });
   $('edDetail') && $('edDetail').addEventListener('input', () => {
     if(!EDIT) return;
     EDIT.detail = $('edDetail').value.trim();
