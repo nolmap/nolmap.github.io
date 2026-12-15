@@ -68,6 +68,16 @@ export default {
         return json(await savePlace(gh, input));
       }
 
+      // ===== 버전코드 변경 =====
+      if (url.pathname === '/admin/version' && request.method === 'POST') {
+        const { version } = await request.json();
+        if (!version || !/^v[\w.+-]+$/.test(version)) {
+          return json({ ok: false, error: '버전 형식이 이상해요 (예: v1.0.0)' }, 400);
+        }
+        const result = await updateVersion(gh, version);
+        return json({ ok: true, ...result });
+      }
+
       return json({ ok: false, error: '없는 주소예요' }, 404);
     } catch (e) {
       const code = e.status >= 400 && e.status < 500 ? e.status : 500;
@@ -75,6 +85,27 @@ export default {
     }
   }
 };
+
+// ---------- 버전코드 변경 ----------
+async function updateVersion(gh, newVersion) {
+  const f = await gh('/contents/index.html?ref=' + BRANCH);
+  const content = b64ToText(f.content);
+  const updated = content.replace(
+    /놀구로오는길 v[\w.+-]+/,
+    '놀구로오는길 ' + newVersion
+  );
+  if (updated === content) throw httpError(400, '버전 문자열을 찾지 못했어요');
+  await gh('/contents/index.html', {
+    method: 'PUT',
+    body: {
+      message: '버전 업데이트: ' + newVersion,
+      content: textToB64(updated),
+      sha: f.sha,
+      branch: BRANCH
+    }
+  });
+  return { version: newVersion };
+}
 
 // ---------- 저장 ----------
 async function savePlace(gh, input) {
@@ -262,7 +293,7 @@ async function readPlaces(gh) {
 }
 
 // ---------- 도구 ----------
-function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
+function httpError(status, message) { return Object.assign(new Error(message), { status }); }
 const encPath = p => p.split('/').map(encodeURIComponent).join('/');
 function textToB64(t) {
   const bytes = new TextEncoder().encode(t);
